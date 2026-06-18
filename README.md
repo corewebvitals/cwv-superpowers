@@ -19,7 +19,7 @@ Core Web Vitals diagnosis and fixing skills for AI coding agents — powered by 
 ## Requirements
 
 - **[CoreDash](https://coredash.app) account** with real user data flowing (free tier works)
-- **CoreDash API key** (generated in Project Settings → API Keys)
+- **A way to authenticate** — either a browser login (OAuth, no key needed in Claude Code) or a **CoreDash API key** (generated in Project Settings → API Keys, for headless/CI/multi-project use)
 - **Claude Code** — `npm install -g @anthropic-ai/claude-code`
 - **Chrome** (optional but recommended) — run Claude Code with `claude --chrome` for full tracing
 
@@ -35,7 +35,17 @@ Core Web Vitals diagnosis and fixing skills for AI coding agents — powered by 
 /plugin install cwv-superpowers@cwv-superpowers
 ```
 
-Then set up CoreDash MCP if you haven't already:
+Then set up CoreDash MCP if you haven't already. Two ways to authenticate:
+
+**Browser login (OAuth) — recommended for interactive Claude Code, no API key:**
+
+```bash
+claude mcp add --transport http coredash https://app.coredash.app/api/mcp
+```
+
+Then run `/mcp`, select **coredash**, and choose **Authenticate** — your browser opens the CoreDash login, you pick a project, and approve. Claude Code stores a short-lived token that auto-refreshes (1-hour access, 30-day refresh) and is revocable. (`claude mcp list` is only a health check and will show the server as failing until you authenticate via `/mcp`.)
+
+**API key — for headless/CI/automation or agency multi-project setups:**
 
 ```bash
 claude mcp add --transport http coredash https://app.coredash.app/api/mcp \
@@ -65,7 +75,8 @@ The CoreDash MCP server works with any client that supports HTTP MCP servers:
 | Setting | Value |
 |---|---|
 | Endpoint | `https://app.coredash.app/api/mcp` |
-| Header | `Authorization: Bearer cdk_YOUR_API_KEY` |
+| Auth (interactive native/CLI clients) | Browser login (OAuth) — no key |
+| Auth (config-file / headless clients) | Header `Authorization: Bearer cdk_YOUR_API_KEY` |
 
 Ask the agent to "set up CoreDash" — the `setting-up-coredash` skill walks through detailed per-client setup (Claude Desktop, Windsurf, Gemini CLI, etc.).
 
