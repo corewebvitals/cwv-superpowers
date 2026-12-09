@@ -1,27 +1,27 @@
 # CWV Superpowers
 
-Core Web Vitals diagnosis and fixing skills for AI coding agents — powered by [CoreDash](https://coredash.app) real user monitoring.
+Skills that let an AI coding agent diagnose and fix Core Web Vitals with real user data from [CoreDash](https://www.coredash.app).
 
-**What it does:** Connects your real user data (LCP, INP, CLS) to your AI coding agent. The agent finds the worst-performing pages, identifies the exact element and bottleneck phase causing the issue, traces the root cause in Chrome, and either fixes the code or generates a detailed HTML report — all from a single conversation.
+**What it does:** your agent reads LCP, INP and CLS from your own visitors in CoreDash. It finds the pages that fail, names the element and the slowest sub-phase, traces that one page in Chrome, and then fixes the code, writes an HTML report, or both. You stay in one conversation.
 
 ## What You Get
 
 | Capability | What it does |
 |---|---|
-| **Automated discovery** | Finds your worst pages and metrics across millions of real page loads |
-| **Phase breakdown** | Splits LCP into TTFB / Load Delay / Load Time / Render Delay — names the bottleneck |
-| **INP attribution** | Identifies the slow interaction element, the responsible script (LOAF), and the load state |
-| **CLS cause matching** | Detects images without dimensions, font swaps, injected content, late-loading resources |
-| **Chrome tracing** | Visits the page with mobile emulation and traces the exact bottleneck identified by RUM |
-| **Code fixes** | Makes the minimal code change — names the file, the line, the element |
-| **HTML reports** | Generates interactive reports with filmstrip, waterfall, breakdown charts, root cause analysis |
+| **Discovery** | Finds the pages and metrics that fail at p75, poor before needs improvement, mobile before desktop |
+| **Sub-phases** | Reads the p75 of TTFB, Load Delay, Load Time and Render Delay for LCP (each its own p75) and names the bottleneck |
+| **INP attribution** | Names the slow interaction element, the script behind it (Long Animation Frames) and the load state |
+| **CLS causes** | Matches the shift to one of five causes: images without dimensions, font swaps, injected content, late resources, animations |
+| **Chrome tracing** | Traces the page CoreDash picked on a throttled mobile profile and looks only at the bottleneck |
+| **Code fixes** | Makes the smallest change that fixes it and names the file, the line and the element |
+| **HTML reports** | Writes a report with filmstrip, waterfall, sub-phase charts and the root cause |
 
 ## Requirements
 
 - **[CoreDash](https://coredash.app) account** with real user data flowing (the first site starts a 10-day trial, no card needed). Without a site, the CoreDash MCP still checks any address in CrUX and runs Lighthouse tests.
-- **A way to authenticate** — either a browser sign-in (OAuth, no key needed; the sign-in page also creates an account) or a **CoreDash API key** (`cdk_master_…`, made under Account → API keys, for headless/CI use and clients without OAuth)
-- **Claude Code** — `npm install -g @anthropic-ai/claude-code`
-- **Chrome** (optional but recommended) — run Claude Code with `claude --chrome` for full tracing
+- **A way to sign in:** a browser sign-in (OAuth, no key; the sign-in page also creates an account), or a **CoreDash API key** (`cdk_master_…`, made under Account, API keys) for CI and clients without OAuth.
+- **[Claude Code](https://code.claude.com/docs/en/setup)**, or another agent listed below.
+- **A browser for traces (optional):** the [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp) is preferred, because it throttles CPU and network. `claude --chrome` with the Claude in Chrome extension also works, without throttling. Without either, the skills read the load trace CoreDash keeps for a URL (structure and waterfall only, no interaction).
 
 ## Installation
 
@@ -35,34 +35,42 @@ Core Web Vitals diagnosis and fixing skills for AI coding agents — powered by 
 /plugin install cwv-superpowers@cwv-superpowers
 ```
 
-Then set up CoreDash MCP if you haven't already. Two ways to authenticate:
+Then connect the CoreDash MCP if you haven't already. Two ways to sign in:
 
-**Browser login (OAuth) — recommended for interactive Claude Code, no API key:**
+**Browser sign-in (OAuth), no API key:**
 
 ```bash
 claude mcp add --transport http coredash https://app.coredash.app/api/mcp
 ```
 
-Then run `/mcp`, select **coredash**, and choose **Authenticate** — your browser opens the CoreDash sign-in, you check the sites listed, and click **Connect**. The connection reads every site you can open in CoreDash. Claude Code stores a short-lived token that auto-refreshes (1-hour access, 30-day refresh) and is revocable. (`claude mcp list` is only a health check and will show the server as failing until you authenticate via `/mcp`.)
+Then run `/mcp`, select **coredash** and choose **Authenticate**. Your browser opens the CoreDash sign-in; check the sites listed and click **Connect**. The connection reads every site you can open in CoreDash. Claude Code keeps a token that renews itself (1-hour access, 30-day refresh); revoke it in CoreDash under Account, Connected apps. Until you sign in through `/mcp`, `claude mcp list` shows the server as failing.
 
-**API key — for headless/CI/automation:**
+Already connected CoreDash on claude.ai? It shows in `/mcp` when you sign in to Claude Code with the same Claude account.
+
+**API key, for CI and scripts:**
 
 ```bash
 claude mcp add --transport http coredash https://app.coredash.app/api/mcp \
   --header "Authorization: Bearer cdk_master_your_key"
 ```
 
-Replace `cdk_master_your_key` with your key from CoreDash → Account → API keys (https://app.coredash.app/account/api-keys).
+Replace `cdk_master_your_key` with a key from CoreDash, Account, API keys (https://app.coredash.app/account/api-keys). In CI, read it from a secret.
 
-Restart Claude Code after installing so the SessionStart hook fires on a fresh conversation.
+**Chrome DevTools MCP, for traces with throttling:**
 
-### Cursor
+```bash
+claude mcp add chrome-devtools --scope user npx chrome-devtools-mcp@latest
+```
 
-The repo ships a Cursor plugin manifest at `.cursor-plugin/plugin.json` pointing at the same skill set. Install via Cursor's plugin UI from the GitHub repo URL.
+Start a new Claude Code session after installing, so the SessionStart hook loads the orchestrator skill.
+
+### Cursor (now Grok Build)
+
+The repo has a Cursor plugin manifest at `.cursor-plugin/plugin.json` pointing at the same skill set. Install via Cursor's plugin UI from the GitHub repo URL.
 
 ### Gemini CLI
 
-The repo ships a Gemini extension at `gemini-extension.json` with `GEMINI.md` auto-loading the orchestrator skill. Install via:
+The repo has a Gemini extension at `gemini-extension.json` with `GEMINI.md` auto-loading the orchestrator skill. Install via:
 
 ```bash
 gemini extensions install https://github.com/corewebvitals/cwv-superpowers
@@ -75,46 +83,40 @@ The CoreDash MCP server works with any client that supports HTTP MCP servers:
 | Setting | Value |
 |---|---|
 | Endpoint | `https://app.coredash.app/api/mcp` |
-| Auth (clients with OAuth) | Browser sign-in (OAuth) — no key |
-| Auth (clients without OAuth, headless) | Header `Authorization: Bearer cdk_master_your_key` |
+| Auth (clients with OAuth) | Browser sign-in (OAuth), no key |
+| Auth (clients without OAuth, CI) | Header `Authorization: Bearer cdk_master_your_key` |
 
 In Claude (claude.ai, desktop and mobile), add CoreDash from the directory: https://claude.ai/directory/connectors/coredash.
 
-Ask the agent to "set up CoreDash" — the `setting-up-coredash` skill walks through detailed per-client setup (Claude, Cursor, Windsurf, Gemini CLI, etc.).
+Ask the agent to "set up CoreDash": the `setting-up-coredash` skill has the steps per client (Claude, Claude Code, Cursor, Gemini CLI and others). Pages per assistant: https://www.coredash.app/ai-agent
 
 ### Verify installation
 
 Ask your agent: **"What are my Core Web Vitals?"**
 
-If CoreDash is connected, it will return your real LCP, INP, CLS, FCP, and TTFB data. With no site in CoreDash yet, it offers a CrUX check of your address and to add the site.
+If CoreDash is connected, it returns LCP, INP, CLS, FCP and TTFB from your visitors. With no site in CoreDash yet, it offers a CrUX check of your address and to add the site.
 
 ### Permission prompts
 
-The orchestrator skill is inlined into the session by a `SessionStart` hook, so the agent doesn't need to `Read` it (which would prompt). Peer skills are loaded internally via the `Skill` tool, also without a prompt. CoreDash MCP queries, `Write`/`Edit`/`Bash` (code fixes), and Chrome DevTools tools stay behind permission prompts by design — approve them once and they're remembered for the session.
+The orchestrator skill is inlined into the session by a `SessionStart` hook, so the agent doesn't need to `Read` it (which would prompt). Peer skills are loaded internally via the `Skill` tool, also without a prompt. CoreDash MCP calls, `Write`/`Edit`/`Bash` for code fixes and the Chrome tools still ask for permission. Approve them once and Claude Code remembers it for the session.
 
 ## Usage
 
-Start Claude Code (with Chrome for full analysis):
+Start Claude Code with `claude` (the Chrome DevTools MCP is picked up by itself; `claude --chrome` is the alternative) and ask:
 
-```bash
-claude --chrome
-```
+- **"Find my biggest CWV issue and fix it"**: discovery, diagnosis and the fix
+- **"My product pages are slow"**: diagnosis of one group of pages
+- **"LCP on /product/shoes-42 is bad"**: one URL
+- **"Generate a report"**: an HTML report with all findings
 
-Then just ask:
-
-- **"Find my biggest CWV issue and fix it"** — automated discovery + diagnosis + fix
-- **"My product pages are slow"** — targeted diagnosis on a page section
-- **"LCP on /product/shoes-42 is bad"** — drill into a specific URL
-- **"Generate a report"** — get an interactive HTML report with all findings
-
-The skill handles capability detection automatically. It works with:
+The skill checks what is connected and works with:
 
 | Chrome | CoreDash | What you get |
 |---|---|---|
-| Yes | Yes | Full analysis — RUM finds the issue, Chrome explains why, code fix + visual report |
-| No | Yes | RUM diagnosis — element, bottleneck phase, trend, code fix (no Chrome visuals) |
-| Yes | No | Lab-only audit — Chrome trace without real user context (setup guide offered) |
-| No | No | Setup wizard — guides you through installing both |
+| Yes | Yes | Full analysis: CoreDash finds the issue, the trace explains it, then the fix and the report |
+| No | Yes | Diagnosis from CoreDash: element, bottleneck sub-phase, trend, fix. Traces come from the load trace CoreDash keeps |
+| Yes | No | Lab audit: a Chrome trace without data from your visitors (offers the CoreDash setup; without a site it can still check CrUX) |
+| No | No | Setup: walks you through connecting both |
 
 ## How It Works
 
@@ -129,8 +131,8 @@ The skill handles capability detection automatically. It works with:
 │     CLS: 5 cause patterns (images, fonts, injected, ...)   │
 ├─────────────────────────────────────────────────────────────┤
 │  3. Chrome Trace                                            │
-│     Mobile emulation (Fast 3G, 4x CPU slowdown)            │
-│     Investigates ONLY the bottleneck phase from step 2     │
+│     Mobile profile (Fast 3G, 4x CPU slowdown)              │
+│     Looks only at the bottleneck sub-phase from step 2     │
 ├─────────────────────────────────────────────────────────────┤
 │  4. Root Cause                                              │
 │     Names the element, the cause, both evidence sources     │
@@ -142,7 +144,7 @@ The skill handles capability detection automatically. It works with:
 
 ## Skill Structure
 
-Six peer skills: one orchestrator + five specialist skills. The orchestrator runs the full multi-step flow; the specialists can also be invoked directly.
+Six peer skills: one orchestrator and five specialist skills. The orchestrator runs the full multi-step flow; the specialists can also be invoked directly.
 
 ```
 cwv-superpowers/                        ← Repo root (git repo)
@@ -159,7 +161,7 @@ cwv-superpowers/                        ← Repo root (git repo)
     │   ├── hooks-cursor.json           ← Cursor hook config
     │   └── session-start               ← Inlines orchestrator SKILL.md into context
     └── skills/
-        ├── cwv-superpower/             ← Orchestrator (Step 0–5 flow)
+        ├── cwv-superpower/             ← Orchestrator (Steps 0 to 5)  
         │   ├── SKILL.md
         │   └── templates/
         │       ├── report-rum.html     ← RUM-only report template
@@ -173,20 +175,20 @@ cwv-superpowers/                        ← Repo root (git repo)
 
 **When each skill activates:**
 
-- `cwv-superpower` — "find my biggest CWV issue", "audit this site", multi-metric analysis.
-- `diagnosing-lcp` / `diagnosing-inp` / `diagnosing-cls` — the user names one specific metric.
-- `tracing-with-chrome` — the user has a URL + metric + suspected cause and wants a lab trace.
-- `setting-up-coredash` — connecting CoreDash MCP from scratch.
+- `cwv-superpower`: "find my biggest CWV issue", "audit this site", multi-metric analysis.
+- `diagnosing-lcp` / `diagnosing-inp` / `diagnosing-cls`: the user names one specific metric.
+- `tracing-with-chrome`: the user has a URL, a metric + suspected cause and wants a lab trace.
+- `setting-up-coredash`: connecting CoreDash MCP from scratch.
 
 ## Example Output
 
 **Root cause statement:**
 
-> **Root cause:** The LCP image `div.hero-banner > img.product-main` on `/product/running-shoes-42` is discovered 1,980ms late because it lacks a preload hint and has no `fetchpriority="high"`.
+> **Root cause:** The LCP image `div.hero-banner > img.product-main` on `/product/running-shoes-42` starts loading late: it has no preload hint and no `fetchpriority="high"`, so it waits behind scripts and stylesheets.
 >
-> **Evidence from real users (CoreDash):** LCP is 3,820ms (poor) on mobile, p75. LOADDELAY is the bottleneck at 1,980ms (52% of total LCP). The image priority state is 3 (not preloaded). LCP has worsened by 340ms over 7 days.
+> **Evidence from real users (CoreDash):** LCP is 3,820 ms (poor) on mobile, p75. Load Delay is the bottleneck: its p75 is 1,980 ms, the highest of the four sub-phases. The image is not preloaded (`lcpprio`). LCP got 340 ms worse over 7 days.
 >
-> **Evidence from lab trace (Chrome):** The network waterfall shows a 1,940ms gap between HTML first byte and the hero image request. The image is referenced only in CSS `background-image`, invisible to the preload scanner. No `<link rel="preload">` exists in `<head>`.
+> **Evidence from the lab trace (Chrome):** The waterfall shows 1,940 ms between the first byte of the HTML and the request for the hero image, which starts at low priority after the render-blocking scripts. There is no `<link rel="preload">` in `<head>`.
 
 **Code fix:**
 
@@ -205,7 +207,7 @@ cwv-superpowers/                        ← Repo root (git repo)
 /plugin install cwv-superpowers@cwv-superpowers
 ```
 
-Restart Claude Code after updating.
+Start a new Claude Code session after updating.
 
 ## Contributing
 
