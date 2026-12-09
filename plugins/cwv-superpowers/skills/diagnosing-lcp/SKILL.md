@@ -1,7 +1,7 @@
 ---
 name: diagnosing-lcp
 description: Use when diagnosing LCP (Largest Contentful Paint) issues — slow hero images, slow page loads, poor Largest Contentful Paint at p75, or when the cwv-superpower orchestrator dispatches at Step 2B. Identifies the LCP element, the bottleneck phase (TTFB/LOADDELAY/LOADTIME/RENDERDELAY), and the cause pattern. Requires CoreDash MCP.
-version: 2.2.0
+version: 2.3.0
 allowed-tools: Read, Write, Edit, Glob, Grep
 ---
 
@@ -11,7 +11,7 @@ allowed-tools: Read, Write, Edit, Glob, Grep
 
 Called by the `cwv-superpower` orchestrator at Step 2B, or invoked directly when the user names LCP as the target metric.
 
-**Inputs:** a target filter (`ff` or `u` with value) and a device (default: mobile).
+**Inputs:** a target filter (`ff` or `u` with value), a device (default: mobile) and, when the user has more than one site, the `project_id` to pass to every call.
 
 Run the attribution, breakdown, and trend calls below, then interpret results.
 
@@ -34,23 +34,21 @@ Use `[FILTER_KEY]` and `[FILTER_VALUE]` as placeholders — SKILL.md fills these
 ### 1. LCP Element (CSS selector)
 
 ```
-get_metrics with:
-  metrics: "LCP"
-  group: "lcpel"
-  [FILTER_KEY]: "[FILTER_VALUE]"
-  d: "mobile"
+get_breakdown with:
+  metric: "LCP"
+  dimension: "lcpel"
+  filters: { "[FILTER_KEY]": "[FILTER_VALUE]", "d": "mobile" }
 ```
 
-Identifies the LCP element as a CSS selector. The top result by traffic volume is the most common LCP element on the page. Use this to know exactly which DOM element is the LCP.
+Identifies the LCP element as a CSS selector. Rows come most page views first, so the top row is the most common LCP element on the page. Use this to know exactly which DOM element is the LCP.
 
 ### 2. Element Type
 
 ```
-get_metrics with:
-  metrics: "LCP"
-  group: "lcpet"
-  [FILTER_KEY]: "[FILTER_VALUE]"
-  d: "mobile"
+get_breakdown with:
+  metric: "LCP"
+  dimension: "lcpet"
+  filters: { "[FILTER_KEY]": "[FILTER_VALUE]", "d": "mobile" }
 ```
 
 Returns the type of the LCP element. Possible values: `image`, `text`, `background-image`, `video`. This determines which optimization strategies apply — image LCPs have different fixes than text LCPs.
@@ -58,11 +56,10 @@ Returns the type of the LCP element. Possible values: `image`, `text`, `backgrou
 ### 3. Priority State
 
 ```
-get_metrics with:
-  metrics: "LCP"
-  group: "lcpprio"
-  [FILTER_KEY]: "[FILTER_VALUE]"
-  d: "mobile"
+get_breakdown with:
+  metric: "LCP"
+  dimension: "lcpprio"
+  filters: { "[FILTER_KEY]": "[FILTER_VALUE]", "d": "mobile" }
 ```
 
 Returns the priority/loading state of the LCP resource. Values:
@@ -84,23 +81,22 @@ Returns the priority/loading state of the LCP resource. Values:
 ### LCP Phase Breakdown
 
 ```
-get_metrics with:
-  metrics: "TTFB,LOADDELAY,LOADTIME,RENDERDELAY"
-  [FILTER_KEY]: "[FILTER_VALUE]"
-  d: "mobile"
+get_phases with:
+  metric: "LCP"
+  filters: { "[FILTER_KEY]": "[FILTER_VALUE]", "d": "mobile" }
 ```
 
-Returns p75 values for each of the four LCP sub-phases.
+Returns p50 to p95 for LCP and each of its four sub-phases; use p75. By default (`scope: "images"`) it reads the page views whose LCP element is an image or background image. The answer also holds both scopes under `lcp.scopes` with their shares: text LCPs have no LOADDELAY or LOADTIME (null), so read their TTFB and RENDERDELAY there when text LCPs are a large share.
 
-**CRITICAL: Interpret proportionally.** Calculate each phase as a percentage of total LCP (sum of all four phases). The phase with the largest percentage share is the bottleneck. Do NOT judge phases by absolute thresholds — a 400ms LOADDELAY is fine when total LCP is 4000ms (10%) but terrible when total LCP is 800ms (50%).
+**CRITICAL: Interpret proportionally.** Calculate each phase as a percentage of the sum of the four sub-phase p75s. Each sub-phase is its own p75, so that sum is not the LCP p75: never present the sub-phases as if they add up to it. The phase with the largest percentage share is the bottleneck. Do NOT judge phases by absolute thresholds — a 400ms LOADDELAY is fine when total LCP is 4000ms (10%) but terrible when total LCP is 800ms (50%).
 
 **Example:**
-- LCP = 3800ms total
+- LCP p75 = 3,650ms; the four sub-phase p75s sum to 3,800ms
 - TTFB = 600ms (16%)
 - LOADDELAY = 2100ms (55%)
 - LOADTIME = 800ms (21%)
 - RENDERDELAY = 300ms (8%)
-- Bottleneck = **LOADDELAY** (55% of total LCP)
+- Bottleneck = **LOADDELAY** (55% of the sub-phases)
 
 ---
 
@@ -121,7 +117,7 @@ Ask yourself: **"Does this distribution change the story?"** If the shape reveal
 
 If the shape suggests distinct user groups, you may call 1-2 filtered histograms to isolate what separates them (device, visitor type, network speed). Only do this if it would change the fix.
 
-**Caveat:** Histograms can mislead. Mixed segments produce artificial shapes. Fixed 250ms bucket widths can split natural clusters. Cross-reference with the breakdown and attribution data.
+**Caveat:** Histograms can mislead. Mixed segments produce artificial shapes. Fixed 200ms bucket widths (40 buckets up to 8,000ms) can split natural clusters. Cross-reference with the breakdown and attribution data.
 
 If the diagnosis is already clear-cut from the breakdown, skip this section entirely.
 
@@ -137,7 +133,7 @@ get_timeseries with:
   granularity: "day"
 ```
 
-Check the `summary.trend` field in the response to determine if LCP is improving, stable, or regressing over the past 7 days.
+Check `trend.LCP.trend` in the response: `improving`, `stable` or `regressing` over the past 7 days, with `trend.LCP.change`. It is null with too few page views: then report the trend as unknown.
 
 ---
 
@@ -233,7 +229,7 @@ Check the `summary.trend` field in the response to determine if LCP is improving
 
 | Excuse | Reality |
 |--------|---------|
-| TTFB is only 700ms so it's not the bottleneck | Proportional share matters, not absolute. 700ms at 58% of 1200ms LCP IS the bottleneck. Report the dominant phase regardless of whether its absolute value is "good." |
+| TTFB is only 700ms so it's not the bottleneck | Proportional share matters, not absolute. 700ms at 58% of a 1,200ms sub-phase sum IS the bottleneck. Report the dominant phase regardless of whether its absolute value is "good." |
 | `lcpel` selector didn't match — skip attribution | Fall back to `lcpet` (element type) and `lcpprio` (fetch priority). Don't give up. Selectors break on minified markup; type + priority still identify the element class. |
 | Chrome-measured LCP doesn't match RUM LCP | Expected. Chrome shows structure, not user timing. Don't recalibrate RUM findings to Chrome — RUM is truth for the p75 you're fixing. |
 | LCP p75 is 2400ms so it passes Core Web Vitals — move on | Check the tail. A passing p75 with 18% poor loads is failing for one user in six. Pull `get_histogram` and report the poor-bucket share. |
@@ -252,17 +248,17 @@ Check the `summary.trend` field in the response to determine if LCP is improving
 
 ## Summary format
 
-After running all calls, print `✅ LCP diagnosed: [BOTTLENECK PHASE] is [X]% of LCP — [one-sentence cause]`
+After running all calls, print `✅ LCP diagnosed: [BOTTLENECK PHASE] is [X]% of the LCP sub-phases — [one-sentence cause]`
 
 Then produce this structured summary for SKILL.md:
 
 ```
 LCP diagnosis for [PAGE]:
-- p75: [VALUE]ms ([RATING]) | Mobile: [VALUE]ms | Desktop: [VALUE]ms
+- p75: [VALUE]ms ([RATING], [COUNT] page views) | Mobile: [VALUE]ms | Desktop: [VALUE]ms
 - Distribution: [X]% good / [Y]% needs improvement / [Z]% poor
 - LCP element: [CSS SELECTOR] ([TYPE])
 - Priority state: [0-4] — [EXPLANATION]
-- Bottleneck phase: [PHASE] ([X]% of total LCP)
+- Bottleneck phase: [PHASE] ([X]% of the sub-phase sum)
   - TTFB: [VALUE]ms ([X]%)
   - LOADDELAY: [VALUE]ms ([X]%)
   - LOADTIME: [VALUE]ms ([X]%)

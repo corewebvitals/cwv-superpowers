@@ -1,7 +1,7 @@
 ---
 name: setting-up-coredash
-description: Use when setting up the CoreDash MCP server for Core Web Vitals diagnosis — "how do I connect CoreDash", "set up CoreDash", "connect CoreDash with OAuth / browser login", "get a CoreDash API key", "CoreDash isn't connected", or when the cwv-superpower orchestrator has no CoreDash connection and the user wants to connect. Walks through client detection, account setup, keyless OAuth (browser login) or API-key authentication, and per-client MCP configuration.
-version: 2.2.0
+description: Use when setting up the CoreDash MCP server for Core Web Vitals diagnosis — "how do I connect CoreDash", "set up CoreDash", "add CoreDash to Claude", "connect CoreDash with OAuth / browser login", "get a CoreDash API key", "CoreDash isn't connected", or when the cwv-superpower orchestrator has no CoreDash connection and the user wants to connect. Walks through client detection, sign-in or sign-up, browser sign-in (OAuth) or API-key authentication, per-client MCP configuration, and adding a first site.
+version: 2.3.0
 allowed-tools: Read, Write, Edit, Glob, Grep
 ---
 
@@ -13,14 +13,16 @@ Called by the `cwv-superpower` orchestrator when CoreDash is unavailable and the
 
 Do not skip steps. Walk the user through each step and wait for confirmation before moving to the next.
 
+The server: `https://app.coredash.app/api/mcp` (Streamable HTTP). It accepts a browser sign-in (OAuth 2.1 with PKCE and dynamic client registration, so no key and no client id) or a CoreDash API key.
+
 ---
 
 ## Step 1: Detect the MCP client
 
 Ask the user which tool they are working in:
 
-> "Which AI coding tool are you using?"
-> - Claude Desktop
+> "Which AI tool are you using?"
+> - Claude (claude.ai, the Claude desktop app or the mobile app)
 > - Claude Code (terminal)
 > - Cursor
 > - Windsurf
@@ -31,92 +33,108 @@ Store the answer for Step 4.
 
 ---
 
-## Step 2: Check for a CoreDash account
+## Step 2: CoreDash account
 
-Ask the user:
+A browser sign-in needs no account beforehand: the CoreDash sign-in page that opens during the connection also creates one (Google, GitHub or email).
 
-> "Do you have a CoreDash account at app.coredash.app?"
+An API key needs an account first. If the user has none, say the following and wait:
 
-- If yes: proceed to Step 3.
-- If no: say the following and wait:
+> "Create a CoreDash account at https://app.coredash.app/signup first. Come back here when you're in."
 
-> "You'll need a free CoreDash account first. Go to https://coredash.app/signup and create one. It takes about two minutes. Come back here when you're in."
+Without a site in CoreDash, the connection already works for any address: `check_site` reads Google's CrUX data and `run_lighthouse` runs a lab test. Measuring real users needs a site: the first site of an account starts a 10-day trial, no card needed.
 
 ---
 
 ## Step 3: Choose a connection method
 
-CoreDash MCP accepts two authentication methods. Pick based on the client and use case:
-
 | Method | Best for | API key needed? |
 |---|---|---|
-| **Browser login (OAuth)** | Interactive use in native/CLI clients like Claude Code (terminal) | No |
-| **API key (`cdk_…`)** | Headless / automated / CI, agency or multi-project setups (master keys), and config-file clients (Claude Desktop, Cursor, Windsurf, Gemini CLI) | Yes |
+| **Browser sign-in (OAuth)** | Claude, Claude Code, Gemini CLI and other clients that support OAuth | No |
+| **API key (`cdk_master_…`)** | Cursor and Windsurf, scripts and CI, and any client without OAuth | Yes |
 
-Both connect to the same hosted server — nothing changes on the CoreDash side. OAuth is the better experience for interactive clients; API keys are the right choice when there's no interactive browser.
+Both connect to the same hosted server and read the same sites: every site the user can open in CoreDash, their own and the ones where they are a guest.
 
-- If the user is on **Claude Code (terminal)** and wants the simplest path → use **Option A (Browser login)** in Step 4.
-- For headless/CI use, multi-project agency setups, or any config-file client → use **Option B (API key)** in Step 4.
+- Claude, Claude Code, Gemini CLI → **Option A (browser sign-in)** in Step 4.
+- Cursor, Windsurf, headless or CI use → **Option B (API key)** in Step 4. CoreDash's sign-in does not accept Cursor's `cursor://` redirect, so Cursor uses a key.
 
 ---
 
 ## Step 4: Connect
 
-### Option A — Browser login (OAuth), recommended for Claude Code
+### Option A — Browser sign-in (OAuth)
 
-No API key required. Add the server with no header:
+#### Claude (claude.ai, desktop and mobile)
+
+The desktop and mobile apps use the connectors of the claude.ai account, so one setup covers all three.
+
+> 1. Open the CoreDash listing in the Claude directory: https://claude.ai/directory/connectors/coredash and connect it.
+>    Or, on claude.ai: **Customize** → **Connectors** → **Add custom connector**, name it `CoreDash` and paste `https://app.coredash.app/api/mcp`.
+> 2. Sign in to CoreDash (or create an account) and click **Connect** on the consent page. It lists the sites the connection will read.
+
+On a Team or Enterprise plan an owner adds the connector first, under **Organization settings** → **Connectors**. Members then connect it from **Customize** → **Connectors**.
+
+#### Claude Code (terminal)
+
+Add the server with no header:
 
 ```bash
 claude mcp add --transport http coredash https://app.coredash.app/api/mcp
 ```
 
-Then authenticate from inside an interactive Claude Code session:
+Then sign in from inside an interactive Claude Code session:
 
 > 1. Run `/mcp`
 > 2. Select **coredash**
 > 3. Choose **Authenticate**
-> 4. Your browser opens the CoreDash login/consent page — log in, pick the project to connect, and approve.
+> 4. Your browser opens the CoreDash sign-in and consent page: sign in, check the sites listed, and click **Connect**.
 
-Claude Code stores a short-lived OAuth token that auto-refreshes (1-hour access token, 30-day refresh token) and is revocable from CoreDash at any time.
+Claude Code keeps an OAuth token that refreshes itself (1-hour access token, 30-day refresh token). The user can revoke it in CoreDash at any time.
 
-> **Note:** OAuth is triggered interactively through `/mcp → Authenticate`, not by `claude mcp list`. `claude mcp list` is only a health check — it will report the server as failing ("tools fetch failed") until you authenticate. That's expected; complete the `/mcp` flow above and it connects.
+> **Note:** OAuth starts from `/mcp → Authenticate`, not from `claude mcp list`. `claude mcp list` is only a health check: it reports the server as failing until you sign in. That's expected; complete the `/mcp` flow above and it connects.
 
-Once authenticated, skip to Step 5 to verify.
+#### Gemini CLI
+
+Add to `~/.gemini/settings.json` (or `.gemini/settings.json` in a project):
+
+```json
+{
+  "mcpServers": {
+    "coredash": {
+      "httpUrl": "https://app.coredash.app/api/mcp"
+    }
+  }
+}
+```
+
+Gemini CLI discovers CoreDash's OAuth by itself. Run `/mcp auth coredash` in Gemini CLI and sign in when the browser opens.
+
+Once signed in, skip to Step 5 to verify.
 
 ---
 
 ### Option B — API key
 
-First, generate the key. Tell the user:
+First, create the key. Tell the user:
 
-> "Let's generate an API key. Inside the CoreDash app:
-> 1. Open the project you want to connect
-> 2. Go to **Project Settings**
-> 3. Click the **API Keys (MCP)** tab
-> 4. Give the key a name (e.g. 'Claude Code' or 'Cursor')
-> 5. Click **Generate API Key**
-> 6. Copy the key now — it starts with `cdk_` and is shown exactly once"
+> "Let's create an API key. In the CoreDash app:
+> 1. Open **Account** → **API keys** (https://app.coredash.app/account/api-keys)
+> 2. Create a key. **Read** is enough for every read and for starting traces and Lighthouse runs.
+> 3. Copy the key: it starts with `cdk_master_`. Keep it out of shared files and repositories."
 
-Ask: "Do you have your API key copied?" Wait for confirmation, then provide the exact config for the tool the user chose in Step 1.
+Ask: "Do you have your API key copied?" Wait for confirmation, then provide the exact config for the tool the user chose in Step 1. Replace `cdk_master_your_key` with their key in every snippet.
 
 #### Claude Code (terminal)
 
-Run this command, replacing the key:
-
 ```bash
 claude mcp add --transport http coredash https://app.coredash.app/api/mcp \
-  --header "Authorization: Bearer cdk_YOUR_API_KEY"
+  --header "Authorization: Bearer cdk_master_your_key"
 ```
 
-> Tip: for interactive Claude Code use, Option A (browser login) is simpler and needs no key. Use this API-key command for headless or scripted setups.
+> Tip: for interactive Claude Code use, Option A (browser sign-in) is simpler and needs no key. Use this command for headless or scripted setups.
 
-#### Claude Desktop
+#### Cursor
 
-Open this file:
-- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-
-Add this inside the `mcpServers` object (create the file if it does not exist):
+Add this to `~/.cursor/mcp.json` (every project) or `.cursor/mcp.json` (one project):
 
 ```json
 {
@@ -124,42 +142,41 @@ Add this inside the `mcpServers` object (create the file if it does not exist):
     "coredash": {
       "url": "https://app.coredash.app/api/mcp",
       "headers": {
-        "Authorization": "Bearer cdk_YOUR_API_KEY"
+        "Authorization": "Bearer cdk_master_your_key"
       }
     }
   }
 }
 ```
 
-Replace `cdk_YOUR_API_KEY` with the key they copied. Then restart Claude Desktop.
-
-#### Cursor
-
-Open Settings → MCP → Add Server. Set:
-- Name: `coredash`
-- Type: HTTP
-- URL: `https://app.coredash.app/api/mcp`
-- Header: `Authorization: Bearer cdk_YOUR_API_KEY`
-
 #### Windsurf
 
-Open Settings → AI → MCP Servers → Add. Set:
-- Name: `coredash`
-- Type: HTTP
-- URL: `https://app.coredash.app/api/mcp`
-- Header: `Authorization: Bearer cdk_YOUR_API_KEY`
-
-#### Gemini CLI
-
-Add to `~/.gemini/settings.json`:
+Add this to `~/.codeium/windsurf/mcp_config.json` (Windows: `%USERPROFILE%\.codeium\windsurf\mcp_config.json`), then refresh the MCP servers in Windsurf:
 
 ```json
 {
   "mcpServers": {
     "coredash": {
-      "url": "https://app.coredash.app/api/mcp",
+      "serverUrl": "https://app.coredash.app/api/mcp",
       "headers": {
-        "Authorization": "Bearer cdk_YOUR_API_KEY"
+        "Authorization": "Bearer cdk_master_your_key"
+      }
+    }
+  }
+}
+```
+
+#### Gemini CLI with a key
+
+Use the Option A entry with a header:
+
+```json
+{
+  "mcpServers": {
+    "coredash": {
+      "httpUrl": "https://app.coredash.app/api/mcp",
+      "headers": {
+        "Authorization": "Bearer cdk_master_your_key"
       }
     }
   }
@@ -170,49 +187,52 @@ Add to `~/.gemini/settings.json`:
 
 Tell the user:
 
-> "Any MCP-compatible client needs two things:
-> - Endpoint URL: `https://app.coredash.app/api/mcp`
-> - Header: `Authorization: Bearer cdk_YOUR_API_KEY`
+> "Any client that speaks MCP over HTTP needs the server URL `https://app.coredash.app/api/mcp`. If it supports OAuth, it asks you to sign in to CoreDash and needs nothing else. Without OAuth, it sends the header `Authorization: Bearer cdk_master_your_key`.
 >
-> Check your client's documentation for how to add an HTTP MCP server with a custom header."
+> Check your client's documentation for how to add a remote (HTTP) MCP server."
 
 ---
 
 ## Step 5: Verify the connection
 
-Once the user confirms they've connected — authenticated via `/mcp` (Option A) or saved the config and restarted their client (Option B) — silently call `get_metrics` with no arguments. Do not announce the test beforehand.
+Once the user confirms they've connected — signed in (Option A) or saved the config and restarted their client (Option B) — silently call `list_projects`. Do not announce the test beforehand.
 
-- **If it returns data** (LCP, INP, CLS, FCP, TTFB values): say
+- **If it lists sites:** say
 
-> "Connected. CoreDash MCP is live — I can now see your real Core Web Vitals data."
+> "Connected. CoreDash is live: I can see your real-user Core Web Vitals."
 
-Then tell the user which skill they were trying to run originally and offer to continue with it.
+With more than one site, ask which one to work on and pass its `id` as `project_id` from now on. Then tell the user which skill they were trying to run originally and offer to continue with it.
 
-- **If it returns `-32001` Authentication Error or the user hasn't authenticated yet:**
+- **If the list is empty:** the connection works, there is just no site yet. Say so, offer `check_site` for their address (CrUX, free), and offer to add the site. Ask before calling `add_site` with the site's address. It returns the install steps (the snippet for the `<head>`, the WordPress plugin and a prompt for an AI coding tool). If it answers with `payUrl`, nothing was added: show the link, the user picks a plan there. After the install, call `install_status`; real-user tools have enough data from 50 page views (`ready`).
+
+- **If it answers 401 or the user hasn't signed in yet:**
   - **Option A (OAuth):** say
-    > "You still need to authorize. Run `/mcp`, select **coredash**, and choose **Authenticate** — your browser will open the CoreDash login. Note that `claude mcp list` shows the server as failing until you do this; that health check doesn't trigger the login."
+    > "You still need to sign in. In Claude Code run `/mcp`, select **coredash** and choose **Authenticate**; your browser opens the CoreDash sign-in. Note that `claude mcp list` shows the server as failing until you do this; that health check doesn't start the sign-in."
+    In Claude, open **Customize** → **Connectors** and connect CoreDash again.
   - **Option B (API key):** say
-    > "The API key looks wrong. Check that it starts with `cdk_`, there are no extra spaces, and the `Bearer` prefix is included. If the key was lost, generate a new one from Project Settings."
+    > "The API key looks wrong. Check that it starts with `cdk_master_`, has no extra spaces, and that `Bearer ` comes before it. If the key was lost, create a new one under Account → API keys."
+
+- **If a read answers 402:** the site's trial or plan has ended. Give the user `billingUrl` from the answer.
 
 - **If the tool is not found or unavailable**: say
 
-> "The MCP server isn't loading yet. Try fully quitting and restarting your AI client (not just reloading). If you're on Claude Code, run `claude mcp list` to confirm the server appears — then, for OAuth, run `/mcp → Authenticate` to log in."
+> "The MCP server isn't loading yet. Fully quit and restart your AI client (not just reload). On Claude Code, run `claude mcp list` to confirm the server appears, then, for OAuth, run `/mcp → Authenticate` to sign in."
 
 ---
 
 ## Notes (share only if the user asks)
 
-- **OAuth (browser login):** the token is scoped to the project you pick during consent and auto-refreshes (1-hour access token, 30-day refresh token). Re-run `/mcp → Authenticate` to switch projects or after revoking. Nothing needs to be configured on the CoreDash side — the keyless flow just works on the hosted server.
-- **API key:** each key is scoped to one project. If you have multiple sites, generate a separate key per project. For agency/multi-project automation, use a master key.
+- **What a connection reads:** every site the user can open in CoreDash, their own and the ones where they are a guest. It never reads another person's sites.
+- **What it can change:** four tools write. `add_site` adds a site to the user's account (ask first); `run_lighthouse`, `start_trace` and `start_lighthouse_run` start a test. Nothing changes or deletes the user's website or their CoreDash data.
+- **OAuth:** the token refreshes itself (1-hour access token, 30-day refresh token). Re-run `/mcp → Authenticate` after revoking.
+- **API keys:** a key is personal and reads the sites of the person who made it. Older keys that start with `cdk_` (without `master_`) still work and read the one site they were made for.
 - Don't set any environment variable for either method — it isn't part of the connection flow.
-- The MCP server is read-only. It cannot modify your site or your CoreDash data.
-- To revoke access: for an API key, go to Project Settings → API Keys (MCP) and click Revoke; for OAuth, revoke the authorized connection from your CoreDash account.
-- Rate limits per plan (reset at midnight UTC):
+- **To revoke access:** for OAuth, **Account** → **Connected apps** (https://app.coredash.app/account/apps); for a key, **Account** → **API keys**.
+- **Limits:**
 
-| Plan | Daily MCP requests |
+| What | Limit |
 |---|---|
-| Trial | 30 |
-| Starter | 100 |
-| Standard | 500 |
-| Pro | 1,000 |
-| Enterprise | 50,000 |
+| Requests per key or token | Per minute, by plan: 60 (Starter and trials), 120 (Standard), 240 (Studio), 480 (Growth), 960 (Scale and Enterprise) |
+| `start_trace`, `start_lighthouse_run` | 20 each per site per UTC day |
+| `run_lighthouse` | 3 per account per UTC day |
+| `check_site` | 100 addresses per account per UTC day |

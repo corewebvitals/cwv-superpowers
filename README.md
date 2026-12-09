@@ -18,8 +18,8 @@ Core Web Vitals diagnosis and fixing skills for AI coding agents — powered by 
 
 ## Requirements
 
-- **[CoreDash](https://coredash.app) account** with real user data flowing (free tier works)
-- **A way to authenticate** — either a browser login (OAuth, no key needed in Claude Code) or a **CoreDash API key** (generated in Project Settings → API Keys, for headless/CI/multi-project use)
+- **[CoreDash](https://coredash.app) account** with real user data flowing (the first site starts a 10-day trial, no card needed). Without a site, the CoreDash MCP still checks any address in CrUX and runs Lighthouse tests.
+- **A way to authenticate** — either a browser sign-in (OAuth, no key needed; the sign-in page also creates an account) or a **CoreDash API key** (`cdk_master_…`, made under Account → API keys, for headless/CI use and clients without OAuth)
 - **Claude Code** — `npm install -g @anthropic-ai/claude-code`
 - **Chrome** (optional but recommended) — run Claude Code with `claude --chrome` for full tracing
 
@@ -43,16 +43,16 @@ Then set up CoreDash MCP if you haven't already. Two ways to authenticate:
 claude mcp add --transport http coredash https://app.coredash.app/api/mcp
 ```
 
-Then run `/mcp`, select **coredash**, and choose **Authenticate** — your browser opens the CoreDash login, you pick a project, and approve. Claude Code stores a short-lived token that auto-refreshes (1-hour access, 30-day refresh) and is revocable. (`claude mcp list` is only a health check and will show the server as failing until you authenticate via `/mcp`.)
+Then run `/mcp`, select **coredash**, and choose **Authenticate** — your browser opens the CoreDash sign-in, you check the sites listed, and click **Connect**. The connection reads every site you can open in CoreDash. Claude Code stores a short-lived token that auto-refreshes (1-hour access, 30-day refresh) and is revocable. (`claude mcp list` is only a health check and will show the server as failing until you authenticate via `/mcp`.)
 
-**API key — for headless/CI/automation or agency multi-project setups:**
+**API key — for headless/CI/automation:**
 
 ```bash
 claude mcp add --transport http coredash https://app.coredash.app/api/mcp \
-  --header "Authorization: Bearer cdk_YOUR_API_KEY"
+  --header "Authorization: Bearer cdk_master_your_key"
 ```
 
-Replace `cdk_YOUR_API_KEY` with your key from CoreDash → Project Settings → API Keys (MCP).
+Replace `cdk_master_your_key` with your key from CoreDash → Account → API keys (https://app.coredash.app/account/api-keys).
 
 Restart Claude Code after installing so the SessionStart hook fires on a fresh conversation.
 
@@ -75,16 +75,18 @@ The CoreDash MCP server works with any client that supports HTTP MCP servers:
 | Setting | Value |
 |---|---|
 | Endpoint | `https://app.coredash.app/api/mcp` |
-| Auth (interactive native/CLI clients) | Browser login (OAuth) — no key |
-| Auth (config-file / headless clients) | Header `Authorization: Bearer cdk_YOUR_API_KEY` |
+| Auth (clients with OAuth) | Browser sign-in (OAuth) — no key |
+| Auth (clients without OAuth, headless) | Header `Authorization: Bearer cdk_master_your_key` |
 
-Ask the agent to "set up CoreDash" — the `setting-up-coredash` skill walks through detailed per-client setup (Claude Desktop, Windsurf, Gemini CLI, etc.).
+In Claude (claude.ai, desktop and mobile), add CoreDash from the directory: https://claude.ai/directory/connectors/coredash.
+
+Ask the agent to "set up CoreDash" — the `setting-up-coredash` skill walks through detailed per-client setup (Claude, Cursor, Windsurf, Gemini CLI, etc.).
 
 ### Verify installation
 
 Ask your agent: **"What are my Core Web Vitals?"**
 
-If CoreDash is connected, it will return your real LCP, INP, CLS, FCP, and TTFB data.
+If CoreDash is connected, it will return your real LCP, INP, CLS, FCP, and TTFB data. With no site in CoreDash yet, it offers a CrUX check of your address and to add the site.
 
 ### Permission prompts
 

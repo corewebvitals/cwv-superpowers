@@ -1,7 +1,7 @@
 ---
 name: diagnosing-inp
 description: Use when diagnosing INP (Interaction to Next Paint) issues — slow/laggy clicks, delayed interactions, poor INP at p75, or when the cwv-superpower orchestrator dispatches at Step 2B. Identifies the slow interaction element, the bottleneck phase (INPUTDELAY/PROCESSING/PRESENTATION), and the responsible LOAF script. Requires CoreDash MCP.
-version: 2.2.0
+version: 2.3.0
 allowed-tools: Read, Write, Edit, Glob, Grep
 ---
 
@@ -11,7 +11,7 @@ allowed-tools: Read, Write, Edit, Glob, Grep
 
 Called by the `cwv-superpower` orchestrator at Step 2B, or invoked directly when the user names INP as the target metric.
 
-**Inputs:** a target filter (`ff` or `u` with value) and a device (default: mobile).
+**Inputs:** a target filter (`ff` or `u` with value), a device (default: mobile) and, when the user has more than one site, the `project_id` to pass to every call.
 
 **Progress:** Print these `↳` sub-status lines as you execute each call:
 ```
@@ -27,18 +27,18 @@ Called by the `cwv-superpower` orchestrator at Step 2B, or invoked directly when
 
 ## Attribution calls
 
-All calls use the provided `[FILTER_KEY]`/`[FILTER_VALUE]` placeholders for page filtering and `d=mobile` (or specified device).
+All calls use `metric: "INP"` and `filters: { "[FILTER_KEY]": "[FILTER_VALUE]", "d": "mobile" }` (or the specified device). Rows come most page views first.
 
-1. **`get_metrics`** with `group: "inpel"` filtered by `[FILTER_KEY]=[FILTER_VALUE]`, device.
+1. **`get_breakdown`** with `dimension: "inpel"`.
    Returns the slow interaction element (CSS selector).
    Note all segments — sometimes multiple elements have poor INP (e.g. a carousel button AND a hamburger menu). Each may have a different root cause.
 
-2. **`get_metrics`** with `group: "lurl"` filtered by `[FILTER_KEY]=[FILTER_VALUE]`, device.
-   Returns LOAF script URLs — the scripts running Long Animation Frames during slow interactions.
+2. **`get_breakdown`** with `dimension: "lurl"`.
+   Returns LOAF script URLs — the script that ran longest in the Long Animation Frames of the slowest interaction. Chromium only, so these rows cover fewer page views than the INP total.
    For each URL, determine: first-party or third-party?
    Cross-reference with `inpel` results — e.g. `carousel.bundle.js` + `button.carousel-next` = near-certain match between script and element.
 
-3. **`get_metrics`** with `group: "inpls"` filtered by `[FILTER_KEY]=[FILTER_VALUE]`, device.
+3. **`get_breakdown`** with `dimension: "inpls"`.
    Returns the load state when the interaction happened.
    Possible values: `loading`, `dom-interactive`, `dom-content-loaded`, `complete`.
    - If `loading` or `dom-interactive`: script loading order problem — the page was still parsing when users interacted. Users click/tap before the page is ready.
@@ -46,15 +46,15 @@ All calls use the provided `[FILTER_KEY]`/`[FILTER_VALUE]` placeholders for page
 
 ## Breakdown calls
 
-One call: **`get_metrics`** with `metrics: "INPUTDELAY,PROCESSING,PRESENTATION"` filtered by `[FILTER_KEY]=[FILTER_VALUE]`, device.
+One call: **`get_phases`** with `metric: "INP"` and the same filters. It returns p50 to p95 for INP and each sub-phase; use p75.
 
-INP breakdown phases and thresholds (from cwvmetrics.js):
-- **INPUTDELAY** — good: <40ms, needs improvement: 40-80ms, poor: >80ms
-- **PROCESSING** — good: <80ms, needs improvement: 80-160ms, poor: >160ms
-- **PRESENTATION** — good: <80ms, needs improvement: 80-160ms, poor: >160ms
+INP sub-phases and CoreDash's thresholds:
+- **INPUTDELAY** — good: ≤40ms, needs improvement: ≤100ms, poor: >100ms
+- **PROCESSING** — good: ≤80ms, needs improvement: ≤200ms, poor: >200ms
+- **PRESENTATION** — good: ≤80ms, needs improvement: ≤200ms, poor: >200ms
 
-**CRITICAL:** Use proportional interpretation — the phase with the largest percentage of total INP is the bottleneck.
-Example: INP=310ms, INPUTDELAY=190ms (61%), PROCESSING=80ms (26%), PRESENTATION=40ms (13%) -> bottleneck = INPUTDELAY.
+**CRITICAL:** Use proportional interpretation — the sub-phase with the largest share of the sum of the three sub-phase p75s is the bottleneck. Each sub-phase is its own p75, so the sum is not the INP p75.
+Example: INP p75=290ms, INPUTDELAY=190ms (61%), PROCESSING=80ms (26%), PRESENTATION=40ms (13%) of a 310ms sum -> bottleneck = INPUTDELAY.
 Do NOT rely solely on absolute thresholds. A phase can be within its "good" threshold but still be the dominant contributor if the others are even smaller.
 
 ---
@@ -84,7 +84,7 @@ If the diagnosis is already clear-cut from the breakdown and LOAF attribution, s
 
 ## Trend call
 
-**`get_timeseries`** — 7-day window, day granularity, for INP filtered by `[FILTER_KEY]=[FILTER_VALUE]`, device.
+**`get_timeseries`** with `metrics: "INP"`, `date: "-7d"`, `granularity: "day"` and the same filters. Read `trend.INP.trend` (`improving`, `stable`, `regressing`, or null with too few page views).
 
 ## Interpretation — what each bottleneck means
 
@@ -136,7 +136,7 @@ Look at rendering activity after the handler completes. Find "Recalculate Style"
 
 | Excuse | Reality |
 |--------|---------|
-| INP is 210ms — barely poor, skip it | 210ms at p75 is confirmed poor, not borderline. That's one in four interactions failing the threshold. Report it with the same urgency as 400ms. |
+| INP is 210ms — barely over, skip it | 210ms at p75 fails Good (Needs improvement starts above 200ms): at least one page view in four has an INP over 200ms. Report it with the same care as 400ms. |
 | No LOAF data returned — can't blame a specific script | Long Animation Frames may not have fired; cross-reference the `inpel` selector with the page's event handlers and third-party scripts. Absence of LOAF is recoverable, not a dead end. |
 | Handler code is short, so it can't be processing-bound | Layout thrash inside a 20ms handler (reading `offsetHeight` in a loop, for example) can cost 200ms of forced reflow. Look for purple Layout bars in the trace, not just yellow Scripting. |
 | INP is only slow for users who interact early (`inpls: loading`) | That's a script-order bug, not a population bug. Move the blocking script, defer it, or attach the handler after load. Don't dismiss it as "some users." |
@@ -153,16 +153,16 @@ Look at rendering activity after the handler completes. Find "Recalculate Style"
 
 ## Summary format
 
-After running all calls, print `✅ INP diagnosed: [BOTTLENECK PHASE] is [X]% of INP — [one-sentence cause]`
+After running all calls, print `✅ INP diagnosed: [BOTTLENECK PHASE] is [X]% of the INP sub-phases — [one-sentence cause]`
 
 ```
 INP diagnosis for [PAGE]:
-- p75: [VALUE]ms ([RATING]) | Mobile: [VALUE]ms | Desktop: [VALUE]ms
+- p75: [VALUE]ms ([RATING], [COUNT] page views) | Mobile: [VALUE]ms | Desktop: [VALUE]ms
 - Distribution: [X]% good / [Y]% needs improvement / [Z]% poor
 - Slow interaction element: [CSS SELECTOR]
 - Responsible script: [LOAF URL] ([first-party/third-party])
 - Load state: [VALUE] — [EXPLANATION]
-- Bottleneck phase: [PHASE] ([X]% of total INP)
+- Bottleneck phase: [PHASE] ([X]% of the sub-phase sum)
   - INPUTDELAY: [VALUE]ms ([X]%)
   - PROCESSING: [VALUE]ms ([X]%)
   - PRESENTATION: [VALUE]ms ([X]%)

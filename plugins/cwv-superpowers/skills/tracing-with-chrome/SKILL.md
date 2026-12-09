@@ -1,7 +1,7 @@
 ---
 name: tracing-with-chrome
-description: Use when running a Chrome lab trace for a specific CWV bottleneck — investigating LCP/INP/CLS with browser tools after RUM has identified the target phase, element, and cause. Typically called by the cwv-superpower orchestrator at Step 3. Requires either chrome-devtools-mcp (preferred) or claude-in-chrome (fallback).
-version: 2.2.0
+description: Use when running a Chrome lab trace for a specific CWV bottleneck — investigating LCP/INP/CLS with browser tools after RUM has identified the target phase, element, and cause. Typically called by the cwv-superpower orchestrator at Step 3. Uses chrome-devtools-mcp (preferred) or claude-in-chrome (fallback), or the Chrome trace CoreDash keeps when neither is connected.
+version: 2.3.0
 allowed-tools: Read, Write, Edit, Glob, Grep
 ---
 
@@ -31,7 +31,7 @@ This skill needs a Chrome browser MCP. Two are supported:
   ```
 - **claude-in-chrome** (fallback — uses `claude --chrome`; JS-based timing, no native throttling).
 
-If neither is available, the orchestrator skips this skill and reports RUM-only findings.
+If neither is available but CoreDash is connected, use **Path C** below. Without any of the three, the orchestrator skips this skill and reports RUM-only findings.
 
 ---
 
@@ -47,7 +47,8 @@ Pick ONE path at the start of the trace based on which Chrome MCP is connected. 
      claude mcp add chrome-devtools npx chrome-devtools-mcp@latest
   ```
 
-- **Neither available.** Return early with `lab_unavailable: true`. The orchestrator handles the RUM-only fallback.
+- **Path C — CoreDash's own Chrome trace.** No browser MCP, but CoreDash is connected: read the trace CoreDash keeps (see Path C under Evidence Capture). Structure and waterfall only: no filmstrip, no interaction.
+- **None available.** Return early with `lab_unavailable: true`. The orchestrator handles the RUM-only fallback.
 
 ---
 
@@ -194,30 +195,31 @@ Both paths feed the same downstream artifacts: a `waterfallData` array, filmstri
 
 ### Path A — chrome-devtools-mcp (preferred)
 
-Tools used (verbatim, all from MCP server `chrome-devtools`): `performance_start_trace`, `performance_stop_trace`, `performance_analyze_insight`, `list_network_requests`, `get_network_request`, `take_screenshot`, `click`, `fill`, `wait_for`, `emulate_cpu`, `emulate_network`, `resize_page`.
+Tools used (verbatim, all from MCP server `chrome-devtools`): `new_page`, `navigate_page`, `emulate`, `performance_start_trace`, `performance_stop_trace`, `performance_analyze_insight`, `list_network_requests`, `get_network_request`, `take_snapshot`, `take_screenshot`, `click`, `fill`, `evaluate_script`, `wait_for`. Every call takes the `pageId` that `new_page` or `list_pages` gives; `click`, `fill` and an element `take_screenshot` take an element `uid` from the latest `take_snapshot`.
 
-**Throttling (mobile):** Before tracing, call `emulate_cpu` with a `4x` slowdown and `emulate_network` with `Fast 3G`. Use `resize_page` for the mobile viewport. For desktop, skip throttling.
+**Throttling (mobile):** Before tracing, call `emulate` with `cpuThrottlingRate: 4`, `networkConditions: "Fast 3G"` and a mobile `viewport` such as `"412x915x2.625,mobile,touch"`. For desktop, call `emulate` without throttling (omit both, or a rate of 1).
 
 **Trace + phase breakdown:**
-1. Call `performance_start_trace` with `{ reload: true, autoStop: true }`. This navigates to the target, reloads with throttling applied, records the trace, and stops automatically when the page is idle. The response includes insights with native LCP / FCP / CLS phase breakdowns.
-2. For drill-downs, call `performance_analyze_insight` with the relevant insight name (`LCPBreakdown`, `RenderBlocking`, `CLSCulprits`, `DocumentLatency`, etc.) — returns the phase share and contributing resources without manual math.
+1. Call `navigate_page` with `type: "url"` and the target URL first: `performance_start_trace` does not navigate.
+2. Call `performance_start_trace` with `{ reload: true, autoStop: true, ignoreCache: true }`. It reloads the page with throttling applied, records the trace and stops by itself. The response lists the trace's insights and the "Available insight sets" with their ids.
+3. For drill-downs, call `performance_analyze_insight` with `insightSetId` (only an id from that list) and `insightName` (`LCPBreakdown`, `RenderBlocking`, `CLSCulprits`, `DocumentLatency`, etc.) — returns the phase share and contributing resources without manual math.
 
 **Network waterfall (for SVG waterfall in report):**
 1. Call `list_network_requests` to enumerate resources (paginate as needed; the report needs the top 15-20 by start time).
-2. For specific resources of interest, call `get_network_request` with the URL to get the full timing breakdown.
+2. For specific resources of interest, call `get_network_request` with the request's `reqid` from that list to get the full timing breakdown.
 3. Map response fields onto the report's `waterfallData` shape: `{ name, start, dns, connect, tls, ttfb, download, size, isLcp }`. Identify the LCP resource from the trace insights and set `isLcp: true`. Keep only the top 15-20 by start time.
 
 **Filmstrip:**
-1. Call `take_screenshot` at four moments: immediately after navigation, at FCP, at LCP, and at load+2s. Use the trace's timing markers to know when, or `wait_for` between screenshots. The trace's `reload: true` already navigates — no separate `navigate_page` call needed.
+1. Call `take_screenshot` at four moments: immediately after navigation, at FCP, at LCP, and at load+2s. Use the trace's timing markers to know when, or `wait_for` (text on the page) between screenshots. Load the page for the filmstrip with `navigate_page`, separate from the trace run.
 2. Encode each screenshot as a base64 data URI for the report template's filmstrip frames.
 
 **INP interaction timeline:**
-1. After page load, call `performance_start_trace` (without `reload`).
-2. Trigger the interaction: `click` with the `inpel` selector, or `fill` for input events.
+1. After page load, call `take_snapshot` and find the `uid` of the element the `inpel` selector describes. Then call `performance_start_trace` (without `reload`).
+2. Trigger the interaction: `click` with that `uid`, or `fill` for input events. If the snapshot has no matching element, use `evaluate_script` to call `document.querySelector('SELECTOR').click()`.
 3. Call `performance_stop_trace`.
 4. Call `performance_analyze_insight` with the relevant interaction insight to get input delay / processing / presentation breakdown. No manual `PerformanceObserver` needed.
 
-**Element screenshot:** Call `take_screenshot` with the problem element scrolled into view.
+**Element screenshot:** Call `take_screenshot` with the problem element's `uid`.
 
 ### Path B — claude-in-chrome (fallback)
 
@@ -317,15 +319,23 @@ If timed screenshots are not possible (page loads too fast), capture at minimum 
 
 **Element screenshot:** Use `computer` (action `screenshot`) with the problem element scrolled into view.
 
+### Path C — CoreDash's Chrome trace (no browser MCP)
+
+Tools used (verbatim, from the CoreDash MCP): `get_trace`, `start_trace`.
+
+1. Call `get_trace` with `url` and `device` (`mobile` or `desktop`). It returns the Chrome trace CoreDash keeps for that URL: a real Chrome load with its metrics and waterfall. `run` is null when no trace is kept.
+2. When none is kept, or the user wants a fresh one, ask first. `start_trace` with `url` and `device` (and `refresh: true` to replace a kept trace) counts against a daily maximum of 20 per site per UTC day; `left` in the answer says how many remain. Then read it with `get_trace`.
+3. Map its waterfall onto the report's `waterfallData` shape as in Path A. There is no filmstrip and no interaction timeline on this path: say so in the report.
+
 ## Output format
 
 After completing the trace, print `✅ Confirmed: [one-sentence key finding from trace]`
 
 ```
 Chrome trace findings:
-- Path: [chrome-devtools-mcp / claude-in-chrome (fallback)]
+- Path: [chrome-devtools-mcp / claude-in-chrome (fallback) / CoreDash trace]
 - URL visited: [URL]
-- Emulation: [mobile Fast 3G 4x CPU / desktop no throttling / fallback: viewport only]
+- Emulation: [mobile Fast 3G 4x CPU / desktop no throttling / fallback: viewport only / CoreDash trace: mobile or desktop]
 - Bottleneck phase confirmed: [PHASE] — [what Chrome showed]
 - Root cause evidence: [2-3 sentences describing what was seen]
 - Key measurement: [specific timing or gap that proves the bottleneck]

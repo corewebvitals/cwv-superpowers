@@ -1,19 +1,19 @@
 ---
 name: diagnosing-cls
 description: Use when diagnosing CLS (Cumulative Layout Shift) issues — visual layout jumps, content shifting during load, poor CLS at p75, or when the cwv-superpower orchestrator dispatches at Step 2B. Matches the shifting element to one of 5 cause patterns (images without dimensions, FOUT, injected content, late-loading resources, non-composited animations). Requires CoreDash MCP.
-version: 2.2.0
+version: 2.3.0
 allowed-tools: Read, Write, Edit, Glob, Grep
 ---
 
 # Diagnosing CLS
 
-CLS has no phase breakdown — `BREAKDOWN.CLS` is `["CLS"]`. Diagnosis works by identifying the shifting element and matching it to a cause pattern through cross-dimensional analysis (device type, visitor type, network speed).
+CLS has no sub-phases: `get_phases` covers LCP, INP and TTFB only. Diagnosis works by identifying the shifting element and matching it to a cause pattern through cross-dimensional analysis (device type, visitor type, network speed).
 
 ## Invocation
 
 Called by the `cwv-superpower` orchestrator at Step 2B, or invoked directly when the user names CLS as the target metric.
 
-**Inputs:** a target filter (`ff` or `u` with value) and a device (default: mobile).
+**Inputs:** a target filter (`ff` or `u` with value), a device (default: mobile) and, when the user has more than one site, the `project_id` to pass to every call.
 
 **Progress:** Print these `↳` sub-status lines as you execute each call:
 ```
@@ -29,21 +29,28 @@ Called by the `cwv-superpower` orchestrator at Step 2B, or invoked directly when
 
 ## Attribution calls
 
-All calls use the page filter `[FILTER_KEY]: "[FILTER_VALUE]"` established by the caller.
+All calls use `metric: "CLS"` and `filters: { "[FILTER_KEY]": "[FILTER_VALUE]" }` established by the caller (add `"d"` for one device). CLS attribution is Chromium only. Rows come most page views first.
 
 ### 1. Shifting element identification
 
 ```
-get_metrics metric: CLS, group: clsel, [FILTER_KEY]: "[FILTER_VALUE]"
+get_breakdown metric: "CLS", dimension: "clsel", filters: { "[FILTER_KEY]": "[FILTER_VALUE]" }
 ```
 
-Returns CLS contribution per CSS selector. The top result is the biggest CLS contributor — this is the shifting element to diagnose.
+Returns CLS per CSS selector of the element that moved in the largest shift. The top rows with a Needs improvement or Poor p75 are the shifting elements to diagnose.
+
+Then one more split tells you when it shifted:
+
+```
+get_breakdown metric: "CLS", dimension: "clsm", filters: { "[FILTER_KEY]": "[FILTER_VALUE]" }
+```
+
+`clsm` values: `load` (during load, before any input), `after` (after load, without input), `input` (after a click, tap or keypress), `scroll` (after a scroll). For shifts after an input, `clsiel` names the element the visitor last used.
 
 ### 2. Mobile vs desktop split
 
 ```
-get_metrics metric: CLS, [FILTER_KEY]: "[FILTER_VALUE]", d: "mobile"
-get_metrics metric: CLS, [FILTER_KEY]: "[FILTER_VALUE]", d: "desktop"
+get_breakdown metric: "CLS", dimension: "d", filters: { "[FILTER_KEY]": "[FILTER_VALUE]" }
 ```
 
 Mobile-only CLS causes:
@@ -58,8 +65,7 @@ Desktop-only CLS (rare):
 ### 3. New vs repeat visitor split
 
 ```
-get_metrics metric: CLS, [FILTER_KEY]: "[FILTER_VALUE]", fv: "1"
-get_metrics metric: CLS, [FILTER_KEY]: "[FILTER_VALUE]", fv: "0"
+get_breakdown metric: "CLS", dimension: "fv", filters: { "[FILTER_KEY]": "[FILTER_VALUE]" }
 ```
 
 `fv` values: `0` = repeat visitor, `1` = new visitor, `2` = not measured (via settings).
@@ -69,21 +75,21 @@ A significant gap where new visitors have worse CLS points to uncached resources
 ### 4. Network speed breakdown
 
 ```
-get_metrics metric: CLS, group: dl, [FILTER_KEY]: "[FILTER_VALUE]"
+get_breakdown metric: "CLS", dimension: "dl", filters: { "[FILTER_KEY]": "[FILTER_VALUE]" }
 ```
 
-`dl` = network speed in Mbps. If CLS worsens at lower `dl` values, the shift is caused by slow-loading resources that arrive after initial paint.
+`dl` = network speed in Mbps as the browser estimates it (Chromium only). If CLS worsens at lower `dl` values, the shift is caused by slow-loading resources that arrive after initial paint.
 
 ---
 
 ## Trend call
 
 ```
-get_timeseries metric: CLS, filters: { "[FILTER_KEY]": "[FILTER_VALUE]" }, date: "-7d", granularity: "day"
+get_timeseries metrics: "CLS", filters: { "[FILTER_KEY]": "[FILTER_VALUE]" }, date: "-7d", granularity: "day"
 ```
 
-Interpretation:
-- A sudden spike = a deploy introduced the shift (check release timing).
+Read `trend.CLS.trend` (`improving`, `stable`, `regressing`, or null with too few page views). Interpretation:
+- A sudden spike = a deploy introduced the shift (check release timing with `list_changes`).
 - Steady elevated CLS = structural issue baked into the page template.
 
 ---
@@ -105,7 +111,7 @@ Ask yourself: **"Does this distribution change the story?"** CLS distributions a
 
 If the shape suggests distinct groups, you may call 1-2 filtered histograms to isolate what separates them (device type is the most common split for CLS). Only do this if it would change the fix.
 
-**Caveat:** Histograms can mislead. Mixed segments produce artificial shapes. Fixed 0.025 bucket widths can split natural clusters. Cross-reference with the device, visitor type, and network speed analysis.
+**Caveat:** Histograms can mislead. Mixed segments produce artificial shapes. Fixed 0.0125 bucket widths (40 buckets up to 0.5) can split natural clusters. Cross-reference with the device, visitor type, and network speed analysis.
 
 If the cause pattern is already clear from the cross-dimensional analysis, skip this section entirely.
 
@@ -179,11 +185,11 @@ Walk through these patterns in order. Stop at the first match. Each pattern defi
 
 | Excuse | Reality |
 |--------|---------|
-| CLS is 0.11 — basically fine | The threshold is 0.1. 0.11 at p75 is poor. The histogram tail rule applies to CLS too — check the poor-bucket share before moving on. |
+| CLS is 0.11 — basically fine | The Good threshold is 0.1. 0.11 at p75 fails Good (Needs improvement). The histogram tail rule applies to CLS too — check the poor-bucket share before moving on. |
 | Can't find `clsel` element in the DOM | Selectors may be minified or generated. Fuzzy-match by position, role, or type. Two-step matching (exact → fallback) is mandatory; don't stop at step one. |
 | `fv` (new vs repeat) gap is only 15% — not a font/cache issue | Only skip Pattern 2 (FOUT) if the gap is under ~10%. 15% is still enough evidence to investigate font loading. |
 | Animations use `transform` so they can't cause shift | Check elsewhere for `width`, `height`, `margin`, `padding`, or `top/left` animations. One handler per pattern — walk all five before concluding. |
-| Only a few pages are affected — low priority | CLS compounds across a session; one shifty page taints the site-wide p75. Use `ff` to find the offending template, not the count. |
+| Only a few pages are affected — low priority | One shifty template can pull the site-wide p75 over 0.1. Use `ff` to find the offending template, not the count. |
 | CLS is hard to reproduce in Chrome | Expected. CLS depends on network timing, font latency, and third-party ad loads that Chrome's lab conditions don't replicate. Trust RUM `clsel` data over local repro. |
 
 ## Red Flags
@@ -202,9 +208,9 @@ After running all calls, print `✅ CLS diagnosed: [PATTERN NAME] — [one-sente
 
 ```
 CLS diagnosis for [PAGE]:
-- p75: [SCORE] ([RATING]) | Mobile: [SCORE] | Desktop: [SCORE]
+- p75: [SCORE] ([RATING], [COUNT] page views) | Mobile: [SCORE] | Desktop: [SCORE]
 - Distribution: [X]% good / [Y]% needs improvement / [Z]% poor
-- Shifting element: [CSS SELECTOR]
+- Shifting element: [CSS SELECTOR] | When: [clsm value]
 - New visitor CLS: [SCORE] | Repeat visitor CLS: [SCORE] | Difference: [significant/minimal]
 - Network sensitivity: [worse on slow connections: yes/no]
 - Likely cause: [PATTERN NAME] — [ONE SENTENCE EXPLANATION]
