@@ -1,7 +1,7 @@
 ---
 name: cwv-superpower
 description: Orchestrator for full Core Web Vitals diagnosis. Use when the user asks for a site audit, "find my biggest CWV issue", general page speed help, or multi-metric analysis. Dispatches to peer skills diagnosing-lcp, diagnosing-inp, diagnosing-cls, tracing-with-chrome, and setting-up-coredash. For a single named metric, the agent may invoke the matching diagnosing-* skill directly instead.
-version: 2.3.0
+version: 2.3.1
 allowed-tools: Read, Write, Edit, Glob, Grep
 ---
 
@@ -88,7 +88,7 @@ Ask only what is missing. You need three things: **page**, **metric**, and **dev
 
 Two filter dimensions exist for pages. Choose the right one:
 
-- **`ff`** = Folder: the first folder of the path (`blog`, `products`; the homepage is `/`). Aggregates across a page type. Use when the user says "the product pages", "checkout flow", "homepage". Good for templates and sections.
+- **`ff`** = Folder: the first folder of the path (`blog`, `products`). The homepage has no folder: filter it with `"ff": "[empty]"` (the app shows it as `/`, but `"ff": "/"` matches nothing). Aggregates across a page type. Use when the user says "the product pages", "checkout flow", "homepage". Good for templates and sections.
 - **`u`** = URL: the full address without the query string, exact match. Use when the user gives a specific URL, or when discovery surfaced a worst-performing URL. Good for drilling into a single page.
 
 Every CoreDash read takes these in `filters`, for example `filters: { "u": "https://example.com/product/running-shoes-42", "d": "mobile" }`. A bare value is an exact match; operators such as `[starts]` and the value codes of coded dimensions come from `list_dimensions`.

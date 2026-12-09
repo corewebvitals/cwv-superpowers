@@ -1,7 +1,7 @@
 {
   "name": "cwv-superpowers",
   "description": "Core Web Vitals diagnosis and fixing skills for Claude Code — powered by CoreDash real user monitoring",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "author": {
     "name": "CoreWebVitals",
     "url": "https://coredash.app"

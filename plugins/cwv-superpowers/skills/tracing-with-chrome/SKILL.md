@@ -1,7 +1,7 @@
 ---
 name: tracing-with-chrome
 description: Use when running a Chrome lab trace for a specific CWV bottleneck — investigating LCP/INP/CLS with browser tools after RUM has identified the target phase, element, and cause. Typically called by the cwv-superpower orchestrator at Step 3. Uses chrome-devtools-mcp (preferred) or claude-in-chrome (fallback), or the Chrome trace CoreDash keeps when neither is connected.
-version: 2.3.0
+version: 2.3.1
 allowed-tools: Read, Write, Edit, Glob, Grep
 ---
 
@@ -195,7 +195,7 @@ Both paths feed the same downstream artifacts: a `waterfallData` array, filmstri
 
 ### Path A — chrome-devtools-mcp (preferred)
 
-Tools used (verbatim, all from MCP server `chrome-devtools`): `new_page`, `navigate_page`, `emulate`, `performance_start_trace`, `performance_stop_trace`, `performance_analyze_insight`, `list_network_requests`, `get_network_request`, `take_snapshot`, `take_screenshot`, `click`, `fill`, `evaluate_script`, `wait_for`. Every call takes the `pageId` that `new_page` or `list_pages` gives; `click`, `fill` and an element `take_screenshot` take an element `uid` from the latest `take_snapshot`.
+Tools used (verbatim, all from MCP server `chrome-devtools`): `new_page`, `navigate_page`, `emulate`, `performance_start_trace`, `performance_stop_trace`, `performance_analyze_insight`, `list_network_requests`, `get_network_request`, `take_snapshot`, `take_screenshot`, `click`, `fill`, `evaluate_script`, `wait_for`. `new_page` opens the page and gives its `pageId` (`list_pages` lists open pages); pass that `pageId` to the other calls (for `evaluate_script` it is optional). `click`, `fill` and an element `take_screenshot` take an element `uid` from the latest `take_snapshot`.
 
 **Throttling (mobile):** Before tracing, call `emulate` with `cpuThrottlingRate: 4`, `networkConditions: "Fast 3G"` and a mobile `viewport` such as `"412x915x2.625,mobile,touch"`. For desktop, call `emulate` without throttling (omit both, or a rate of 1).
 
@@ -205,17 +205,17 @@ Tools used (verbatim, all from MCP server `chrome-devtools`): `new_page`, `navig
 3. For drill-downs, call `performance_analyze_insight` with `insightSetId` (only an id from that list) and `insightName` (`LCPBreakdown`, `RenderBlocking`, `CLSCulprits`, `DocumentLatency`, etc.) — returns the phase share and contributing resources without manual math.
 
 **Network waterfall (for SVG waterfall in report):**
-1. Call `list_network_requests` to enumerate resources (paginate as needed; the report needs the top 15-20 by start time).
-2. For specific resources of interest, call `get_network_request` with the request's `reqid` from that list to get the full timing breakdown.
-3. Map response fields onto the report's `waterfallData` shape: `{ name, start, dns, connect, tls, ttfb, download, size, isLcp }`. Identify the LCP resource from the trace insights and set `isLcp: true`. Keep only the top 15-20 by start time.
+1. Call `list_network_requests` to list the resources: one line per request, `reqid`, method, URL and status (`pageSize` and `pageIdx` page through a long list).
+2. For a resource of interest, call `get_network_request` with its `reqid`: URL, status, request and response headers (`Content-Type`, `Content-Length`, `Content-Encoding`, cache headers), bodies and the redirect chain. These tools carry no timing.
+3. For timing, call `evaluate_script` with the Resource Timing and Navigation Timing functions from Path B steps 3 and 4 (for example `function: "() => performance.getEntriesByType('resource').map(e => ({ ... }))"`). They give `{ name, start, dns, connect, tls, ttfb, download, size, isLcp }` per resource, the report's `waterfallData` shape. Identify the LCP resource from the trace insights and set `isLcp: true`. Keep only the top 15-20 by start time.
 
 **Filmstrip:**
 1. Call `take_screenshot` at four moments: immediately after navigation, at FCP, at LCP, and at load+2s. Use the trace's timing markers to know when, or `wait_for` (text on the page) between screenshots. Load the page for the filmstrip with `navigate_page`, separate from the trace run.
 2. Encode each screenshot as a base64 data URI for the report template's filmstrip frames.
 
 **INP interaction timeline:**
-1. After page load, call `take_snapshot` and find the `uid` of the element the `inpel` selector describes. Then call `performance_start_trace` (without `reload`).
-2. Trigger the interaction: `click` with that `uid`, or `fill` for input events. If the snapshot has no matching element, use `evaluate_script` to call `document.querySelector('SELECTOR').click()`.
+1. After page load, call `take_snapshot` and find the `uid` of the element the `inpel` selector describes. Then call `performance_start_trace` with `{ reload: false, autoStop: false }`. Both default to true: left out, the page reloads and the trace stops after about 5 seconds, before the interaction.
+2. Trigger the interaction: `click` with that `uid`, or `fill` for input events. If the snapshot has no matching element, call `evaluate_script` with `function: "() => document.querySelector('SELECTOR').click()"`.
 3. Call `performance_stop_trace`.
 4. Call `performance_analyze_insight` with the relevant interaction insight to get input delay / processing / presentation breakdown. No manual `PerformanceObserver` needed.
 
@@ -229,13 +229,15 @@ Print the degradation warning at the start of the trace:
    claude mcp add chrome-devtools npx chrome-devtools-mcp@latest
 ```
 
-Tools used (verbatim, all from MCP server `claude-in-chrome`): `navigate`, `javascript_tool`, `computer` (action `screenshot`), `read_network_requests`, `read_console_messages`, `find`, `resize_window`.
+Tools used (verbatim, all from MCP server `claude-in-chrome`): `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp`, `navigate`, `javascript_tool`, `computer`, `read_network_requests`, `read_console_messages`, `find`, `resize_window`.
+
+**Step 0 — a tab of your own:** call `tabs_context_mcp` with `createIfEmpty: true` (or `tabs_create_mcp` for a new tab) and keep its `tabId`. Pass that `tabId` to every call below: `javascript_tool`, `computer`, `find`, `read_network_requests`, `read_console_messages`, `resize_window` and `navigate`. `javascript_tool` also takes `action: "javascript_exec"` and the code in `text`. When the trace is done, close the tab with `tabs_close_mcp`.
 
 **Throttling note:** claude-in-chrome cannot throttle CPU or network. Only viewport sizing is available via `resize_window`. Lab timing on this path will be optimistic vs real users — interpret the trace for STRUCTURE (which resources, in which order, blocking what), not timing. RUM remains the source of truth for timing.
 
 **Network waterfall (for SVG waterfall in report):**
 1. Call `navigate` with the target URL.
-2. Call `read_network_requests` to get all HTTP requests with timing.
+2. Call `read_network_requests` to list the HTTP requests the page made.
 3. Call `javascript_tool` with this script to get per-resource timing breakdown:
    ```js
    JSON.stringify(performance.getEntriesByType('resource').map(e => ({
@@ -308,7 +310,7 @@ If timed screenshots are not possible (page loads too fast), capture at minimum 
      start: Math.round(e.startTime), duration: Math.round(e.duration)
    }))).observe({ type: 'longtask', buffered: true });
    ```
-2. Trigger the interaction. Use `find` with the `inpel` selector or descriptive text to locate the element, then either click via `computer` (mouse coordinates from `find`) or trigger directly with `javascript_tool`: `document.querySelector('SELECTOR').click()`.
+2. Trigger the interaction. Use `find` with the `inpel` selector or descriptive text: it returns element references (`ref_1`, `ref_2`, ...), not coordinates. Click with `computer`, action `left_click` and that `ref`, or trigger it directly with `javascript_tool`: `document.querySelector('SELECTOR').click()`.
 3. Wait 1 second, then call `javascript_tool` to collect:
    ```js
    JSON.stringify({ events: window.__cwvEvents, longTasks: window.__cwvTasks })
@@ -317,7 +319,7 @@ If timed screenshots are not possible (page loads too fast), capture at minimum 
 
 **Console messages:** Call `read_console_messages` to surface any web-vitals.js debug output, framework warnings, or errors during the trace.
 
-**Element screenshot:** Use `computer` (action `screenshot`) with the problem element scrolled into view.
+**Element screenshot:** Scroll the element into view with `computer` action `scroll_to` and its `ref` from `find`, then take a `computer` action `screenshot`.
 
 ### Path C — CoreDash's Chrome trace (no browser MCP)
 
@@ -325,7 +327,7 @@ Tools used (verbatim, from the CoreDash MCP): `get_trace`, `start_trace`.
 
 1. Call `get_trace` with `url` and `device` (`mobile` or `desktop`). It returns the Chrome trace CoreDash keeps for that URL: a real Chrome load with its metrics and waterfall. `run` is null when no trace is kept.
 2. When none is kept, or the user wants a fresh one, ask first. `start_trace` with `url` and `device` (and `refresh: true` to replace a kept trace) counts against a daily maximum of 20 per site per UTC day; `left` in the answer says how many remain. Then read it with `get_trace`.
-3. Map its waterfall onto the report's `waterfallData` shape as in Path A. There is no filmstrip and no interaction timeline on this path: say so in the report.
+3. Map its waterfall onto the report's `waterfallData` shape (`{ name, start, dns, connect, tls, ttfb, download, size, isLcp }`). There is no filmstrip and no interaction timeline on this path: say so in the report.
 
 ## Output format
 

@@ -1,7 +1,7 @@
 ---
 name: setting-up-coredash
 description: Use when setting up the CoreDash MCP server for Core Web Vitals diagnosis — "how do I connect CoreDash", "set up CoreDash", "add CoreDash to Claude", "connect CoreDash with OAuth / browser login", "get a CoreDash API key", "CoreDash isn't connected", or when the cwv-superpower orchestrator has no CoreDash connection and the user wants to connect. Walks through client detection, sign-in or sign-up, browser sign-in (OAuth) or API-key authentication, per-client MCP configuration, and adding a first site.
-version: 2.3.0
+version: 2.3.1
 allowed-tools: Read, Write, Edit, Glob, Grep
 ---
 
@@ -118,7 +118,7 @@ First, create the key. Tell the user:
 
 > "Let's create an API key. In the CoreDash app:
 > 1. Open **Account** → **API keys** (https://app.coredash.app/account/api-keys)
-> 2. Create a key. **Read** is enough for every read and for starting traces and Lighthouse runs.
+> 2. Create a key. **Read** covers every read, `check_site` and `run_lighthouse`, and starting traces and Lighthouse runs on sites you own (not on a site where you are a guest). To let the AI add a site with `add_site`, pick **Read and write**.
 > 3. Copy the key: it starts with `cdk_master_`. Keep it out of shared files and repositories."
 
 Ask: "Do you have your API key copied?" Wait for confirmation, then provide the exact config for the tool the user chose in Step 1. Replace `cdk_master_your_key` with their key in every snippet.
@@ -203,7 +203,7 @@ Once the user confirms they've connected — signed in (Option A) or saved the c
 
 With more than one site, ask which one to work on and pass its `id` as `project_id` from now on. Then tell the user which skill they were trying to run originally and offer to continue with it.
 
-- **If the list is empty:** the connection works, there is just no site yet. Say so, offer `check_site` for their address (CrUX, free), and offer to add the site. Ask before calling `add_site` with the site's address. It returns the install steps (the snippet for the `<head>`, the WordPress plugin and a prompt for an AI coding tool). If it answers with `payUrl`, nothing was added: show the link, the user picks a plan there. After the install, call `install_status`; real-user tools have enough data from 50 page views (`ready`).
+- **If the list is empty:** the connection works, there is just no site yet. Say so, offer `check_site` for their address (CrUX, free), and offer to add the site. Ask before calling `add_site` with the site's address. A browser sign-in may add sites; with an API key, `add_site` needs a **Read and write** key (a Read key gets 403). It returns the install steps (the snippet for the `<head>`, the WordPress plugin and a prompt for an AI coding tool). If it answers with `payUrl`, nothing was added: show the link, the user picks a plan there. After the install, call `install_status`; real-user tools have enough data from 50 page views (`ready`).
 
 - **If it answers 401 or the user hasn't signed in yet:**
   - **Option A (OAuth):** say
@@ -223,7 +223,7 @@ With more than one site, ask which one to work on and pass its `id` as `project_
 ## Notes (share only if the user asks)
 
 - **What a connection reads:** every site the user can open in CoreDash, their own and the ones where they are a guest. It never reads another person's sites.
-- **What it can change:** four tools write. `add_site` adds a site to the user's account (ask first); `run_lighthouse`, `start_trace` and `start_lighthouse_run` start a test. Nothing changes or deletes the user's website or their CoreDash data.
+- **What it can change:** four tools write. `add_site` adds a site to the user's account (ask first; with a key it needs Read and write, a browser sign-in may add sites). `run_lighthouse` tests any page. `start_trace` and `start_lighthouse_run` start a test on a site the user owns; a guest gets 403. Nothing changes or deletes the user's website or their CoreDash data.
 - **OAuth:** the token refreshes itself (1-hour access token, 30-day refresh token). Re-run `/mcp → Authenticate` after revoking.
 - **API keys:** a key is personal and reads the sites of the person who made it. Older keys that start with `cdk_` (without `master_`) still work and read the one site they were made for.
 - Don't set any environment variable for either method — it isn't part of the connection flow.

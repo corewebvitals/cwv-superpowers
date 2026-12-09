@@ -1,6 +1,6 @@
 {
   "name": "cwv-superpowers",
   "description": "Core Web Vitals diagnosis and fixing skills — powered by CoreDash real user monitoring",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "contextFileName": "GEMINI.md"
 }
